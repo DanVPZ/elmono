@@ -13,6 +13,9 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 RAIZ = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 golpes = {}
+# Puerto del proxy; los falsos usan los siguientes si se fija, o uno libre cualquiera si no.
+PUERTO = int(os.environ.get("ELMONO_PRUEBA_PUERTO", "4199"))
+_siguiente = [PUERTO + 1 if "ELMONO_PRUEBA_PUERTO" in os.environ else 0]
 
 
 def falso(comportamiento):
@@ -50,7 +53,9 @@ def falso(comportamiento):
             self.send_header("Content-Length", str(len(d)))
             self.end_headers()
             self.wfile.write(d)
-    s = ThreadingHTTPServer(("127.0.0.1", 0), H)
+    s = ThreadingHTTPServer(("127.0.0.1", _siguiente[0]), H)
+    if _siguiente[0]:
+        _siguiente[0] += 1
     threading.Thread(target=s.serve_forever, daemon=True).start()
     return f"http://127.0.0.1:{s.server_port}/v1"
 
@@ -76,20 +81,20 @@ def main():
     json.dump(conf, open(f"{tmp}/modelos.json", "w"))
     open(f"{tmp}/claves.env", "w").write("D_API_KEY=k-d\nG_API_KEY=k-g\nC_API_KEY=k-c\nB_API_KEY=k-b\n")
     env = {k: v for k, v in os.environ.items() if not k.endswith("_API_KEY")}
-    env.update(ELMONO_CONF=tmp, ELMONO_ESTADO=f"{tmp}/estado", ELMONO_PUERTO="4199")
+    env.update(ELMONO_CONF=tmp, ELMONO_ESTADO=f"{tmp}/estado", ELMONO_PUERTO=str(PUERTO))
 
     def arrancar():
         p = subprocess.Popen([sys.executable, f"{RAIZ}/elmono-proxy.py"], env=env, stderr=subprocess.PIPE)
         for _ in range(50):
             try:
-                urllib.request.urlopen("http://127.0.0.1:4199/v1/models", timeout=1)
+                urllib.request.urlopen(f"http://127.0.0.1:{PUERTO}/v1/models", timeout=1)
                 return p
             except OSError:
                 time.sleep(0.1)
         raise SystemExit("el proxy no arranca")
 
     def pedir():
-        req = urllib.request.Request("http://127.0.0.1:4199/v1/chat/completions",
+        req = urllib.request.Request(f"http://127.0.0.1:{PUERTO}/v1/chat/completions",
                                      data=json.dumps({"model": "auto", "stream": True,
                                                       "messages": [{"role": "user", "content": "hola"}]}).encode(),
                                      headers={"Content-Type": "application/json"})
@@ -107,7 +112,7 @@ def main():
         assert golpes == {"diario": 1, "grande": 1, "caido": 1, "bueno": 2}, golpes
         print("2. segunda petición ya no toca a los aparcados:", golpes)
 
-        est = json.load(urllib.request.urlopen("http://127.0.0.1:4199/estado"))
+        est = json.load(urllib.request.urlopen(f"http://127.0.0.1:{PUERTO}/estado"))
         filas = {f["modelo"]: f for f in est["modelos"]}
         assert filas["sinclave/x"]["motivo"] == "sin clave"
         assert "cupo diario" in filas["diario/diario-1"]["motivo"], filas["diario/diario-1"]
