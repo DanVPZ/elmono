@@ -99,7 +99,10 @@ case "${1:-}" in
   claves) cmd_claves ;;
   estado) cmd_estado ;;
   log) tail -n "${2:-40}" "$ESTADO/proxy.log" ;;
-  actualizar) git -C "$RAIZ" pull --ff-only && pkill -f "^python3 $RAIZ/elmono-proxy.py" || true; echo "Hecho." ;;
+  actualizar)
+    git -C "$RAIZ" pull --ff-only || { echo "elmono: no se pudo actualizar (mira el error de git de arriba)." >&2; exit 1; }
+    pkill -f "^python3 $RAIZ/elmono-proxy.py" || true
+    echo "Hecho." ;;
   parar) pkill -f "^python3 $RAIZ/elmono-proxy.py" && echo "Proxy parado." || echo "No estaba en marcha." ;;
   run)
     shift; hay_claves || { echo "Faltan claves: elmono claves" >&2; exit 1; }

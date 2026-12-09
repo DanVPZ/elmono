@@ -171,7 +171,10 @@ def por_que_no(m, prov, claves, tokens):
     for clave in (nombre_prov, f"{nombre_prov}/{m['id']}"):
         h = estado.aparcado_hasta(clave)
         if h:
-            return (f"aparcado ({estado.aparcado[clave]['motivo']})", 0)
+            motivo = estado.aparcado[clave]["motivo"]
+            # Un 429 por minuto vuelve en segundos: que el proxy espere en vez de rendirse.
+            espera = h - ahora() if motivo.startswith("429 por minuto") else 0
+            return (f"aparcado ({motivo})", espera)
     zona = prov.get("reinicio", "UTC")
     clave_m = f"{nombre_prov}/{m['id']}"
     g = estado.gasto_dia(clave_m, zona)
@@ -224,7 +227,9 @@ def interpretar_fallo(status, cabeceras, cuerpo, prov):
         return ("proveedor", proxima_medianoche(zona), f"{status} sin crédito")
     if status in (401, 403):
         return ("proveedor", ahora() + 6 * 3600, f"{status} clave rechazada")
-    if status == 413 or any(x in bajo for x in ("too large", "context length", "maximum context",
+    # Un 429 es cupo agotado aunque hable de tokens (Cerebras: «too many tokens processed»
+    # por minuto o por día); tratarlo como techo vetaría el modelo para siempre.
+    if status == 413 or status != 429 and any(x in bajo for x in ("too large", "context length", "maximum context",
                                                  "context size", "context window", "too many tokens",
                                                  "reduce the length")):
         return ("techo", 0, f"{status} petición demasiado grande")
@@ -295,6 +300,8 @@ class Manejador(BaseHTTPRequestHandler):
             peticion = json.loads(crudo)
         except ValueError:
             return self.responder_json(400, {"error": {"message": "JSON inválido"}})
+        if not isinstance(peticion, dict):
+            return self.responder_json(400, {"error": {"message": "la petición tiene que ser un objeto JSON"}})
         self.repartir(peticion)
 
     def repartir(self, peticion):
@@ -356,6 +363,10 @@ class Manejador(BaseHTTPRequestHandler):
                 cabs = {k.lower(): v for k, v in r.getheaders()}
                 a_quien, hasta, motivo = interpretar_fallo(r.status, cabs, cuerpo_err, prov)
                 log(f"FALLO {m['proveedor']}/{m['id']} ~{tokens} tok {motivo}: {cuerpo_err[:300]!r}")
+                if a_quien == "modelo" and motivo.startswith("429 por minuto"):
+                    # Vuelve en segundos: cuenta para la espera corta de abajo.
+                    espera = max(1, hasta - ahora())
+                    espera_min = espera if espera_min is None else min(espera_min, espera)
                 with candado:
                     if a_quien == "modelo":
                         estado.aparcar(f"{m['proveedor']}/{m['id']}", hasta, motivo)
@@ -418,7 +429,8 @@ def resumen_estado():
             prov = provs.get(m["proveedor"], {})
             clave_m = f"{m['proveedor']}/{m['id']}"
             g = estado.gasto_dia(clave_m, prov.get("reinicio", "UTC"))
-            no = por_que_no(m, prov, claves, 0)
+            # repartir() se salta los modelos de un proveedor que no está en «proveedores».
+            no = por_que_no(m, prov, claves, 0) if prov else ("proveedor no definido en modelos.json", 0)
             hasta = max(estado.aparcado_hasta(clave_m), estado.aparcado_hasta(m["proveedor"]))
             filas.append({
                 "modelo": clave_m,
