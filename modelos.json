@@ -1,0 +1,85 @@
+{
+  "_leeme": "Cadena en orden de preferencia: elmono usa el primero que tenga cupo. Para cambiar el orden, copia este fichero a ~/.config/elmono/modelos.json y edítalo allí. Cifras de las páginas oficiales a 2026-12-09; si un proveedor las cambia, elmono lo aprende de sus errores 429 igualmente. Groq no está: su gratis tiene 8 k tokens por minuto y una petición de OpenCode ya mide ~11 k (medido el 2026-12-09).",
+  "proveedores": {
+    "gemini": {
+      "url": "https://generativelanguage.googleapis.com/v1beta/openai",
+      "clave": "GEMINI_API_KEY",
+      "reinicio": "America/Los_Angeles",
+      "web": "https://aistudio.google.com/apikey"
+    },
+    "openrouter": {
+      "url": "https://openrouter.ai/api/v1",
+      "clave": "OPENROUTER_API_KEY",
+      "reinicio": "UTC",
+      "rpd": 50,
+      "web": "https://openrouter.ai/settings/keys"
+    },
+    "cerebras": {
+      "url": "https://api.cerebras.ai/v1",
+      "clave": "CEREBRAS_API_KEY",
+      "reinicio": "UTC",
+      "web": "https://cloud.cerebras.ai"
+    }
+  },
+  "cadena": [
+    {
+      "proveedor": "gemini",
+      "id": "gemini-4-carbon",
+      "contexto": 1000000,
+      "nota": "el más listo de Google"
+    },
+    {
+      "proveedor": "gemini",
+      "id": "gemini-4-hydrogen",
+      "contexto": 1000000,
+      "nota": "Google, hecho para código y agentes"
+    },
+    {
+      "proveedor": "openrouter",
+      "id": "nvidia/nemotron-3-ultra-550b-a55b:free",
+      "contexto": 1000000,
+      "rpm": 20,
+      "nota": "grande y gratis, 50 al día entre todos los :free"
+    },
+    {
+      "proveedor": "gemini",
+      "id": "gemini-4-neon",
+      "contexto": 1000000,
+      "nota": "Google rápido"
+    },
+    {
+      "proveedor": "cerebras",
+      "id": "qwen-3.8-27b",
+      "contexto": 64000,
+      "rpm": 300,
+      "nota": "prueba de 5 $ que caduca a los 30 días"
+    },
+    {
+      "proveedor": "cerebras",
+      "id": "gpt-oss-120b",
+      "contexto": 65000,
+      "rpm": 5,
+      "tpd": 1000000,
+      "nota": "prueba de 5 $"
+    },
+    {
+      "proveedor": "openrouter",
+      "id": "google/gemma-4-31b-it:free",
+      "contexto": 262144,
+      "rpm": 20,
+      "nota": "relleno"
+    },
+    {
+      "proveedor": "gemini",
+      "id": "gemini-3.8-flash",
+      "contexto": 1000000,
+      "nota": "generación anterior, más cupo"
+    },
+    {
+      "proveedor": "gemini",
+      "id": "gemini-3.5-flash-lite",
+      "contexto": 1000000,
+      "nota": "último recurso de Google"
+    }
+  ]
+}

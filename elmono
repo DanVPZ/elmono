@@ -1,0 +1,120 @@
+#!/usr/bin/env bash
+# elmono: asistente de terminal para arreglar CachyOS con modelos gratis.
+# Abre OpenCode contra un proxy local que elige solo el mejor modelo con cupo.
+set -euo pipefail
+
+RAIZ="$(dirname "$(readlink -f "$0")")"
+CONF="${ELMONO_CONF:-$HOME/.config/elmono}"
+ESTADO="${ELMONO_ESTADO:-$HOME/.local/state/elmono}"
+PUERTO="${ELMONO_PUERTO:-4141}"
+URL="http://127.0.0.1:$PUERTO"
+mkdir -p "$CONF" "$ESTADO"
+
+proxy_vivo() { curl -s -m 2 "$URL/v1/models" >/dev/null 2>&1; }
+
+arrancar_proxy() {
+  proxy_vivo && return 0
+  # Sin systemd a propósito: tiene que funcionar igual en el USB live.
+  nohup python3 "$RAIZ/elmono-proxy.py" >>"$ESTADO/proxy.salida" 2>&1 &
+  for _ in $(seq 30); do proxy_vivo && return 0; sleep 0.2; done
+  echo "elmono: el proxy no arranca, mira $ESTADO/proxy.salida" >&2
+  exit 1
+}
+
+hay_claves() { [ -s "$CONF/claves.env" ] && grep -q '_API_KEY=.' "$CONF/claves.env"; }
+
+escribir_config_opencode() {
+  # Config propia de elmono: no pisa la de OpenCode si el usuario ya tiene una.
+  cat >"$CONF/opencode.json" <<EOF
+{
+  "\$schema": "https://opencode.ai/config.json",
+  "autoupdate": false,
+  "model": "elmono/auto",
+  "small_model": "elmono/auto",
+  "instructions": ["$RAIZ/instrucciones.md"],
+  "provider": {
+    "elmono": {
+      "npm": "@ai-sdk/openai-compatible",
+      "name": "elmono (el mejor gratis con cupo)",
+      "options": { "baseURL": "$URL/v1", "apiKey": "elmono" },
+      "models": {
+        "auto": {
+          "name": "auto",
+          "tool_call": true,
+          "limit": { "context": 120000, "output": 16000 }
+        }
+      }
+    }
+  }
+}
+EOF
+}
+
+cmd_claves() {
+  echo "Pega cada clave y pulsa Intro (no se ve al pegar). Intro vacío = saltar."
+  echo "Cuantas más pongas, más tiempo dura el cupo gratis cada día."
+  echo
+  touch "$CONF/claves.env"; chmod 600 "$CONF/claves.env"
+  local nombre var web prueba
+  while IFS='|' read -r nombre var web prueba; do
+    if grep -q "^$var=." "$CONF/claves.env"; then
+      printf '%-11s ya tiene clave. ¿Cambiarla? [s/N] ' "$nombre"
+      read -r r </dev/tty; [[ "$r" =~ ^[sS] ]] || continue
+    fi
+    echo "$nombre: sácala en $web"
+    printf '  clave: '; read -rs clave </dev/tty; echo
+    [ -z "$clave" ] && continue
+    codigo=$(curl -s -o /dev/null -w '%{http_code}' -m 15 -H "Authorization: Bearer $clave" "$prueba" || true)
+    if [ "$codigo" = 200 ]; then echo "  ✔ funciona"; else echo "  ✘ el proveedor responde $codigo; la guardo igual, revísala si falla"; fi
+    sed -i "/^$var=/d" "$CONF/claves.env"
+    echo "$var=$clave" >>"$CONF/claves.env"
+  done <<'EOF'
+Google|GEMINI_API_KEY|https://aistudio.google.com/apikey|https://generativelanguage.googleapis.com/v1beta/openai/models
+OpenRouter|OPENROUTER_API_KEY|https://openrouter.ai/settings/keys|https://openrouter.ai/api/v1/key
+Cerebras|CEREBRAS_API_KEY|https://cloud.cerebras.ai (API Keys)|https://api.cerebras.ai/v1/models
+EOF
+  echo
+  echo "Guardadas en $CONF/claves.env. Apúntatelas en el móvil: en el USB live se borran al apagar."
+}
+
+cmd_estado() {
+  arrancar_proxy
+  ELMONO_PUERTO="$PUERTO" python3 "$RAIZ/elmono-proxy.py" --estado
+}
+
+cmd_ayuda() {
+  cat <<EOF
+elmono               abre el asistente en la carpeta actual
+elmono claves        añade o cambia las claves gratis (Google, OpenRouter, Cerebras)
+elmono run "pregunta"  una pregunta suelta sin abrir la interfaz
+elmono estado        qué modelos tienen cupo ahora y cuándo vuelven los demás
+elmono log           qué modelo ha respondido cada vez y por qué se saltó otros
+elmono actualizar    baja la última versión
+elmono parar         apaga el proxy
+Dentro del asistente: /models para cambiar a mano (p. ej. a opencode/big-pickle, gratis de OpenCode).
+EOF
+}
+
+case "${1:-}" in
+  claves) cmd_claves ;;
+  estado) cmd_estado ;;
+  log) tail -n "${2:-40}" "$ESTADO/proxy.log" ;;
+  actualizar) git -C "$RAIZ" pull --ff-only && pkill -f "^python3 $RAIZ/elmono-proxy.py" || true; echo "Hecho." ;;
+  parar) pkill -f "^python3 $RAIZ/elmono-proxy.py" && echo "Proxy parado." || echo "No estaba en marcha." ;;
+  run)
+    shift; hay_claves || { echo "Faltan claves: elmono claves" >&2; exit 1; }
+    arrancar_proxy; escribir_config_opencode
+    OPENCODE_CONFIG="$CONF/opencode.json" exec opencode run --standalone "$@" </dev/null ;;
+  -h|--help|ayuda) cmd_ayuda ;;
+  "")
+    if ! command -v opencode >/dev/null; then
+      echo "Falta OpenCode. Instálalo con:  sudo pacman -S opencode" >&2; exit 1
+    fi
+    hay_claves || { echo "Primero las claves (solo la primera vez)."; echo; cmd_claves; }
+    arrancar_proxy
+    escribir_config_opencode
+    # --standalone: el servicio de fondo de OpenCode podría estar ya vivo con otra config.
+    OPENCODE_CONFIG="$CONF/opencode.json" exec opencode --standalone
+    ;;
+  *) echo "No conozco «$1»."; cmd_ayuda; exit 1 ;;
+esac
