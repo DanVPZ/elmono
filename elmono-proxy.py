@@ -437,14 +437,14 @@ def resumen_estado():
 def imprimir_estado():
     import urllib.request
     d = json.load(urllib.request.urlopen(f"http://127.0.0.1:{PUERTO}/estado", timeout=5))
-    print(f"  {'modelo':46} {'hoy':>8}  estado")
+    print(f"  {'modelo':52} {'hoy':>8}  estado")
     for f in d["modelos"]:
         hoy = str(f["hoy_peticiones"]) + (f"/{f['rpd']}" if f["rpd"] else "")
         if f["libre"]:
             est = "libre"
         else:
             est = f["motivo"] + (f", vuelve a las {f['vuelve']}" if f["vuelve"] else "")
-        print(f"{'✔' if f['libre'] else '·'} {f['modelo']:46} {hoy:>8}  {est}")
+        print(f"{'✔' if f['libre'] else '·'} {f['modelo']:52} {hoy:>8}  {est}")
     if d.get("ultimo"):
         print(f"\nÚltimo en responder: {d['ultimo']['modelo']}")
 
