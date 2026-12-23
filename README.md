@@ -1,59 +1,64 @@
 # elmono
 
-Asistente de terminal para instalar y arreglar **CachyOS** con modelos de IA **gratis**, sin estar
-pendiente de cambiar de modelo cada vez que uno se queda sin cupo.
+[Español](README.es.md)
 
-Por debajo es [OpenCode](https://opencode.ai) (el agente que lee logs, ejecuta comandos y edita
-ficheros) hablando con un proxy local que hace de un único modelo, `auto`:
+A terminal assistant that installs and repairs [CachyOS](https://cachyos.org) using free AI models,
+and switches models by itself when one runs out of quota. I wrote it for a friend who was moving to
+Linux.
 
-- Prueba los modelos gratis **en orden de calidad** y usa el mejor que tenga cupo.
-- Si uno dice «límite alcanzado», lo aparca **hasta que su cupo vuelva** (por ejemplo, Google se
-  reinicia a medianoche de California, las 9:00 en España) y sigue con el siguiente sin que lo notes.
-- Lleva la cuenta de lo gastado para no malgastar peticiones en modelos que ya sabe agotados.
-- Si la conversación ya es muy larga para un modelo, se lo salta.
-- Viene con instrucciones para CachyOS: diagnosticar antes de tocar, preguntar antes de lo
-  peligroso, snapshot antes de cambios de sistema, nada de `pacman -Sy paquete`, y un diario en
-  `~/elmono-diario.md` para que el siguiente modelo sepa qué se probó.
+The agent is [OpenCode](https://opencode.ai). This repository adds a local proxy that makes several
+free providers look like a single OpenAI-compatible model called `auto`.
 
-## Instalar
+## What the proxy does
 
-Funciona en CachyOS instalado y también **desde el USB live** (para cuando el sistema no arranca).
+- Tries the models in [`modelos.json`](modelos.json) in order and uses the first one with quota left.
+- Reads each provider's error to know how long to wait. A per-minute limit is parked for as long as
+  the provider asks; a daily one, until that provider's own midnight.
+- Counts requests and tokens, so it does not waste calls on a model it knows is empty.
+- Skips a model when the conversation no longer fits in it.
+- Remembers all of this after a restart.
+
+It is one Python file that uses only the standard library, because it has to run on a USB live system
+where nothing else is installed.
+
+The agent also gets [written rules](instrucciones.md): diagnose before touching anything, ask before
+anything dangerous, and take a snapshot before changing the system.
+
+## Install
+
+For CachyOS, installed or running from the live USB. The script uses `sudo` to install git and
+OpenCode and to add the command. [Read it first](install.sh) if you like.
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/DanVPZ/elmono/main/install.sh | bash
+elmono
 ```
 
-## Claves gratis (5 minutos, solo la primera vez)
+The first run asks for free API keys from Google, OpenRouter and Cerebras. One is enough. Free plans
+may use what you send for training, so keep private data out of the chat.
 
-`elmono` te las pide al abrirlo por primera vez (o luego con `elmono claves`). Cuantas más pongas,
-más dura el cupo cada día. Ninguna pide tarjeta.
-
-| Proveedor | Dónde | Qué da |
-|---|---|---|
-| **Google** (la importante) | https://aistudio.google.com/apikey | Los Gemini 4, los mejores gratis |
-| **OpenRouter** | https://openrouter.ai/settings/keys | 50 peticiones al día a modelos `:free` grandes |
-| **Cerebras** | https://cloud.cerebras.ai | Prueba de 5 $ que caduca a los 30 días: un empujón para la instalación |
-
-Ojo: en los planes gratis, los proveedores pueden **usar lo que les mandas para entrenar**. No
-pegues contraseñas ni nada privado en la conversación.
-
-## Uso
+## Use
 
 ```sh
-elmono               # abre el asistente en la carpeta actual
-elmono estado        # qué modelos tienen cupo y cuándo vuelven los demás
-elmono log           # qué modelo respondió cada vez y por qué se saltó otros
-elmono run "pregunta"   # pregunta suelta sin abrir la interfaz
-elmono claves        # añadir o cambiar claves
-elmono actualizar    # bajar la última versión
+elmono                  # open the assistant in the current folder
+elmono run "question"   # one question, no interface
+elmono estado           # which models have quota, and when the others come back
+elmono log              # which model answered, and why others were skipped
+elmono claves           # add or change keys
 ```
 
-Si se gasta **todo** (raro con las tres claves), te lo dice con la hora a la que vuelve cada uno.
-Mientras tanto, dentro del asistente `/models` y eliges un gratis de OpenCode Zen (por ejemplo
-`opencode/big-pickle`), que no necesita clave.
+To change the order of the models, copy `modelos.json` to `~/.config/elmono/` and edit it there.
 
-## Cambiar el orden de los modelos
+## Test
 
-Copia `modelos.json` a `~/.config/elmono/modelos.json` y reordénalo. Los campos opcionales
-(`rpm`, `rpd`, `tpd`, `contexto`) solo sirven para no gastar peticiones; aunque estén mal,
-elmono aprende los límites reales de los errores de cada proveedor.
+```sh
+python3 pruebas/prueba_proxy.py
+```
+
+It starts fake providers that run out of quota, reject long requests or fail, and checks that the
+proxy lands on the one that works and still remembers the others after a restart.
+
+The installer and the switch between models have been tested in a clean CachyOS container, with
+OpenCode talking to fake providers. The real providers have not been tested end to end yet.
+
+The command output, the rules and the code comments are in Spanish.
