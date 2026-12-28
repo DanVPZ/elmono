@@ -9,6 +9,8 @@ ESTADO="${ELMONO_ESTADO:-$HOME/.local/state/elmono}"
 PUERTO="${ELMONO_PUERTO:-4141}"
 URL="http://127.0.0.1:$PUERTO"
 mkdir -p "$CONF" "$ESTADO"
+# El instalador oficial de OpenCode lo deja aquí y solo toca el PATH de las terminales nuevas.
+[ -d "$HOME/.opencode/bin" ] && PATH="$PATH:$HOME/.opencode/bin"
 
 proxy_vivo() { curl -s -m 2 "$URL/v1/models" >/dev/null 2>&1; }
 
@@ -19,6 +21,15 @@ arrancar_proxy() {
   for _ in $(seq 30); do proxy_vivo && return 0; sleep 0.2; done
   echo "elmono: el proxy no arranca, mira $ESTADO/proxy.salida" >&2
   exit 1
+}
+
+exigir_opencode() {
+  if ! command -v opencode >/dev/null; then
+    echo "Falta OpenCode. Instálalo con:  sudo pacman -Syu opencode" >&2; exit 1
+  fi
+  case "$(opencode --version 2>/dev/null | grep -oE '[0-9]+\.[0-9]+' | head -1)" in
+    0.*|1.*) echo "Tu OpenCode es antiguo y elmono necesita la versión 2. Actualiza con:  sudo pacman -Syu opencode" >&2; exit 1 ;;
+  esac
 }
 
 hay_claves() { [ -s "$CONF/claves.env" ] && grep -q '_API_KEY=.' "$CONF/claves.env"; }
@@ -62,18 +73,30 @@ cmd_claves() {
       read -r r </dev/tty; [[ "$r" =~ ^[sS] ]] || continue
     fi
     echo "$nombre: sácala en $web"
-    printf '  clave: '; read -rs clave </dev/tty; echo
-    [ -z "$clave" ] && continue
-    codigo=$(curl -s -o /dev/null -w '%{http_code}' -m 15 -H "Authorization: Bearer $clave" "$prueba" || true)
-    if [ "$codigo" = 200 ]; then echo "  ✔ funciona"; else echo "  ✘ el proveedor responde $codigo; la guardo igual, revísala si falla"; fi
-    sed -i "/^$var=/d" "$CONF/claves.env"
-    echo "$var=$clave" >>"$CONF/claves.env"
+    while :; do
+      printf '  clave: '; read -rs clave </dev/tty || clave=""; echo
+      # Fuera espacios, comillas y un «NOMBRE=» delante, que se cuelan al copiar.
+      clave="$(printf '%s' "$clave" | tr -d '[:space:]"'"'")"; clave="${clave#"$var="}"
+      [ -z "$clave" ] && break
+      # La clave va por la entrada estándar: en los argumentos la vería cualquiera con `ps`.
+      codigo=$(printf 'header = "Authorization: Bearer %s"\n' "$clave" | curl -s -o /dev/null -w '%{http_code}' -m 15 -K - "$prueba" || true)
+      case "$codigo" in
+        200) echo "  ✔ funciona" ;;
+        400|401|403) echo "  ✘ $nombre dice que esa clave no vale (¿copiada a medias?). Pégala otra vez, o Intro para saltar."; continue ;;
+        000) echo "  ? no hay conexión con $nombre; la guardo sin comprobar" ;;
+        *) echo "  ? $nombre responde $codigo; la guardo sin comprobar" ;;
+      esac
+      sed -i "/^$var=/d" "$CONF/claves.env"
+      echo "$var=$clave" >>"$CONF/claves.env"
+      break
+    done
   done <<'EOF'
 Google|GEMINI_API_KEY|https://aistudio.google.com/apikey|https://generativelanguage.googleapis.com/v1beta/openai/models
 OpenRouter|OPENROUTER_API_KEY|https://openrouter.ai/settings/keys|https://openrouter.ai/api/v1/key
 Cerebras|CEREBRAS_API_KEY|https://cloud.cerebras.ai (API Keys)|https://api.cerebras.ai/v1/models
 EOF
   echo
+  if ! hay_claves; then echo "No hay ninguna clave guardada: sin una, elmono no puede contestar. Repite con:  elmono claves"; return 1; fi
   echo "Guardadas en $CONF/claves.env. Apúntatelas en el móvil: en el USB live se borran al apagar."
 }
 
@@ -98,22 +121,20 @@ EOF
 case "${1:-}" in
   claves) cmd_claves ;;
   estado) cmd_estado ;;
-  log) tail -n "${2:-40}" "$ESTADO/proxy.log" ;;
+  log) [ -f "$ESTADO/proxy.log" ] && tail -n "${2:-40}" "$ESTADO/proxy.log" || echo "Todavía no hay nada apuntado." ;;
   actualizar)
     git -C "$RAIZ" pull --ff-only || { echo "elmono: no se pudo actualizar (mira el error de git de arriba)." >&2; exit 1; }
     pkill -f "^python3 $RAIZ/elmono-proxy.py" || true
     echo "Hecho." ;;
   parar) pkill -f "^python3 $RAIZ/elmono-proxy.py" && echo "Proxy parado." || echo "No estaba en marcha." ;;
   run)
-    shift; hay_claves || { echo "Faltan claves: elmono claves" >&2; exit 1; }
+    shift; exigir_opencode; hay_claves || { echo "Faltan claves: elmono claves" >&2; exit 1; }
     arrancar_proxy; escribir_config_opencode
     OPENCODE_CONFIG="$CONF/opencode.json" exec opencode run --standalone "$@" </dev/null ;;
   -h|--help|ayuda) cmd_ayuda ;;
   "")
-    if ! command -v opencode >/dev/null; then
-      echo "Falta OpenCode. Instálalo con:  sudo pacman -S opencode" >&2; exit 1
-    fi
-    hay_claves || { echo "Primero las claves (solo la primera vez)."; echo; cmd_claves; }
+    exigir_opencode
+    hay_claves || { echo "Primero las claves (solo la primera vez)."; echo; cmd_claves || exit 1; }
     arrancar_proxy
     escribir_config_opencode
     # --standalone: el servicio de fondo de OpenCode podría estar ya vivo con otra config.
